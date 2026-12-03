@@ -1,4 +1,4 @@
-const CACHE = 'eqw-app-1.1.0';
+const CACHE = 'eqw-app-1.1.1';
 const SCOPE = new URL(self.registration.scope);
 const SHELL = ['./index.html','./app.css','./manifest.webmanifest','./icon-192.png','./icon-512.png','./icon-maskable.png'];
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting())));

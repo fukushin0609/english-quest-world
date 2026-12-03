@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja" class="dark">
+<html lang="ja" class="dark booting">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -10,6 +10,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>ENGLISH QUEST WORLD - 英語を学ぶ冒険が、今始まる。</title>
+  <style>
+    html.booting, html.booting body { background:#0f172a; margin:0; }
+    html.booting #app-shell, html.booting #ambient-background { visibility:hidden; }
+    html.booting *, html.booting *::before, html.booting *::after { animation:none!important; transition:none!important; }
+    #splash-screen { position:fixed; inset:0; z-index:100; display:flex; flex-direction:column; align-items:center; justify-content:center; background:linear-gradient(135deg,#1e1b4b,#0f172a 55%,#3b0764); color:white; }
+    #splash-mascot { width:160px; height:160px; }
+    #splash-screen, #splash-screen * { animation:none!important; transition:none!important; }
+    #splash-screen { font-family:system-ui,sans-serif; }
+    #splash-screen h1 { font-family:system-ui,sans-serif; }
+  </style>
   <link rel="stylesheet" href="./app.css" />
   <script async src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -100,18 +110,18 @@
 <body class="bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-100 min-h-screen overflow-x-hidden transition-colors duration-300">
 
   <!-- Ambient Fantasy-SciFi Background Orbs -->
-  <div class="fixed inset-0 pointer-events-none overflow-hidden z-0">
+  <div id="ambient-background" class="fixed inset-0 pointer-events-none overflow-hidden z-0">
     <div class="absolute -top-24 -left-24 w-80 h-80 rounded-full bg-indigo-500/20 dark:bg-indigo-600/20 blur-3xl"></div>
     <div class="absolute top-1/3 -right-24 w-96 h-96 rounded-full bg-purple-500/15 dark:bg-fuchsia-600/15 blur-3xl"></div>
     <div class="absolute bottom-0 left-1/4 w-80 h-80 rounded-full bg-emerald-400/15 dark:bg-teal-500/10 blur-3xl"></div>
   </div>
 
   <!-- Splash Screen -->
-  <div id="splash-screen" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-gradient-to-br from-indigo-950 via-slate-900 to-purple-950 text-white transition-opacity duration-500">
-    <div class="relative mb-6 animate-float" id="splash-mascot"></div>
+  <div id="splash-screen" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-gradient-to-br from-indigo-950 via-slate-900 to-purple-950 text-white">
+    <div class="relative mb-6" id="splash-mascot"></div>
     <div class="text-center px-6">
       <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-bold tracking-widest text-indigo-300 mb-3">
-        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span> ADVENTURE ENGLISH RPG
+        <span class="w-2 h-2 rounded-full bg-emerald-400"></span> ADVENTURE ENGLISH RPG
       </div>
       <h1 class="font-display text-3xl sm:text-5xl font-extrabold tracking-tight bg-gradient-to-r from-amber-300 via-white to-cyan-300 bg-clip-text text-transparent drop-shadow-lg">
         ENGLISH QUEST WORLD
@@ -278,7 +288,7 @@
 // 1. PERSISTENT STATE & VERSIONED STORAGE SYSTEM
 // ----------------------------------------------------------------------------
 const SAVE_KEY = 'EQW_SAVE_DATA_V1';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const BACKUP_KEY = SAVE_KEY + '_BACKUP';
 let saveReady = false, lastSavedAt = 0, saveStatus = '読み込み中', saveWarning = '', lastPayload = '', storageDB = null;
 
@@ -431,6 +441,10 @@ function refreshSaveStatus() {
 }
 function saveState(force = false) {
   if (!saveReady) return false;
+  if (pendingExternalSave && savedTime(pendingExternalSave) > lastSavedAt) {
+    applyExternalSave();
+    return false; // Never overwrite a newer save with a stale tab.
+  }
   const data = {...state}; delete data._saveMeta;
   const payload = JSON.stringify(data);
   if (!force && payload === lastPayload) { updateTopHeader(); return true; }
@@ -462,10 +476,38 @@ async function manualSave() {
 }
 window.addEventListener('pagehide', () => saveState());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveState(); });
-// A second tab must not keep overwriting newer progress.
+// Sync newer saves without restarting the app (which can cause a reload loop).
+let pendingExternalSave = null;
+function applyExternalSave() {
+  if (!pendingExternalSave || !saveReady || document.visibilityState !== 'visible') return false;
+  if (arenaSession || !document.getElementById('settings-modal').classList.contains('hidden')) return false;
+  const candidate = pendingExternalSave;
+  pendingExternalSave = null;
+  if (savedTime(candidate) <= lastSavedAt) return false;
+  state = candidate;
+  lastSavedAt = savedTime(candidate);
+  const data = {...state}; delete data._saveMeta;
+  lastPayload = JSON.stringify(data);
+  applyTheme(); updateTopHeader(); refreshSaveStatus();
+  if (state.onboarded) {
+    const ob = document.getElementById('onboarding-modal');
+    ob.classList.add('hidden'); ob.classList.remove('flex');
+    navigate(currentTab, currentSubTab, true);
+  }
+  return true;
+}
 window.addEventListener('storage', event => {
   if (event.key !== SAVE_KEY || !event.newValue || !saveReady) return;
-  try { if (savedTime(parseSave(event.newValue)) > lastSavedAt) { saveReady = false; location.reload(); } } catch(e) {}
+  try {
+    const candidate = parseSave(event.newValue);
+    if (savedTime(candidate) > Math.max(lastSavedAt, savedTime(pendingExternalSave))) {
+      pendingExternalSave = candidate;
+      applyExternalSave();
+    }
+  } catch(e) {}
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && saveReady) applyExternalSave();
 });
 let deferredInstall = null;
 window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); deferredInstall = event; });
@@ -476,7 +518,7 @@ async function installApp() {
   alert('Android：Chromeの右上メニュー → アプリをインストール または ホーム画面に追加。\niPhone：Safariの共有 → ホーム画面に追加。\n公開したHTTPSのURLから開いてください。');
 }
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js', {scope:'./'}).catch(e => console.warn('PWA registration failed', e)));
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js', {scope:'./', updateViaCache:'none'}).catch(e => console.warn('PWA registration failed', e)));
 }
 
 function checkDailyRollover() {
@@ -1127,7 +1169,12 @@ function updateTopHeader() {
   document.getElementById('header-gold').textContent = state.player.gold.toLocaleString();
   document.getElementById('header-gem').textContent = state.player.gems.toLocaleString();
   document.getElementById('header-rank-badge').textContent = rank.name;
-  document.getElementById('header-avatar').innerHTML = renderMascotSVG({ mood: 'happy', size: 42 });
+  const avatar = document.getElementById('header-avatar');
+  const avatarKey = JSON.stringify([state.mascot.colorVariant,state.mascot.equipped]);
+  if (avatar.dataset.appearance !== avatarKey) {
+    avatar.innerHTML = renderMascotSVG({ mood: 'happy', size: 42 });
+    avatar.dataset.appearance = avatarKey;
+  }
 }
 
 // Track active study time every 5 seconds
@@ -1146,8 +1193,8 @@ setInterval(() => {
 // ----------------------------------------------------------------------------
 // 7. NAVIGATION & MAIN VIEWS
 // ----------------------------------------------------------------------------
-function navigate(tab, subTab = '') {
-  playSFX('click');
+function navigate(tab, subTab = '', silent = false) {
+  if (!silent) playSFX('click');
   currentTab = tab;
   currentSubTab = subTab;
 
@@ -1167,7 +1214,7 @@ function navigate(tab, subTab = '') {
   else if (tab === 'adventure') renderAdventureView(main);
   else if (tab === 'conversation') renderConversationView(main);
   else if (tab === 'mypage') renderMyPageView(main, subTab);
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo({ top: 0, behavior: silent ? 'instant' : 'smooth' });
 }
 
 // ================= VIEW 1: HOME SCREEN =================
@@ -2904,38 +2951,44 @@ function skipOnboarding() {
   navigate('home');
 }
 
-// Boot Sequence
-window.onload = async function () {
-  await restoreDurableSave();
-  applyTheme();
-  checkDailyRollover();
-  saveState(true);
-  if (saveWarning) showToast(saveWarning, 'warn');
-  updateTopHeader();
-
-  // Splash Animation
-  document.getElementById('splash-mascot').innerHTML = renderMascotSVG({ mood: 'joy', size: 160 });
-  const bar = document.getElementById('splash-bar');
+// Boot once; prepare the actual destination before removing the opaque splash.
+let bootStarted = false;
+async function bootApp() {
+  if (bootStarted) return;
+  bootStarted = true;
+  const splash = document.getElementById('splash-screen');
   const status = document.getElementById('splash-status');
-
-  setTimeout(() => { bar.style.width = '60%'; status.textContent = '学習データと音声エンジンを準備中...'; }, 300);
-  setTimeout(() => { bar.style.width = '100%'; status.textContent = '準備完了！'; }, 650);
-  setTimeout(() => {
-    const splash = document.getElementById('splash-screen');
-    splash.style.opacity = '0';
-    setTimeout(() => {
-      splash.remove();
-      if (!state.onboarded) {
-        const ob = document.getElementById('onboarding-modal');
-        ob.classList.remove('hidden');
-        ob.classList.add('flex');
-        renderOnboardingStep();
-      } else {
-        navigate('home');
-      }
-    }, 450);
-  }, 950);
-};
+  const bar = document.getElementById('splash-bar');
+  document.getElementById('splash-mascot').innerHTML = renderMascotSVG({ mood: 'happy', size: 160 });
+  try {
+    bar.style.width = '45%';
+    status.textContent = 'セーブデータを確認中...';
+    await restoreDurableSave();
+    applyTheme();
+    checkDailyRollover();
+    saveState();
+    updateTopHeader();
+    navigate('home', '', true);
+    if (!state.onboarded) {
+      renderOnboardingStep();
+      const ob = document.getElementById('onboarding-modal');
+      ob.classList.remove('hidden'); ob.classList.add('flex');
+    }
+    if (saveWarning) showToast(saveWarning, 'warn');
+    bar.style.width = '100%'; status.textContent = '準備完了！';
+    // No transparency or empty intermediate screen. Reveal in one frame.
+    document.documentElement.classList.remove('booting');
+    splash.remove();
+  } catch (error) {
+    console.error('Startup failed', error);
+    status.textContent = '起動できませんでした。データは削除せず、再読み込みしてください。';
+    const retry = document.createElement('button');
+    retry.textContent = '再読み込み'; retry.className = 'mt-4 px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold';
+    retry.onclick = () => location.reload(); splash.appendChild(retry);
+  }
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootApp, {once:true});
+else bootApp();
 </script>
 </body>
 </html>
